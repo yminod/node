@@ -207,6 +207,21 @@ static void Kill(const FunctionCallbackInfo<Value>& args) {
   args.GetReturnValue().Set(err);
 }
 
+static void KillSelfWithoutAtExit(const FunctionCallbackInfo<Value>& args) {
+  Environment* env = Environment::GetCurrent(args);
+  Local<Context> context = env->context();
+
+  if (args.Length() < 1) {
+    THROW_ERR_MISSING_ARGS(env, "Bad argument.");
+  }
+
+  int sig;
+  if (!args[0]->Int32Value(context).To(&sig)) return;
+
+  int err = uv_kill(uv_os_getpid(), sig);
+  args.GetReturnValue().Set(err);
+}
+
 static void Rss(const FunctionCallbackInfo<Value>& args) {
   Environment* env = Environment::GetCurrent(args);
 
@@ -786,6 +801,7 @@ static void CreatePerIsolateProperties(IsolateData* isolate_data,
   SetMethod(isolate, target, "_getActiveHandles", GetActiveHandles);
   SetMethod(isolate, target, "getActiveResourcesInfo", GetActiveResourcesInfo);
   SetMethod(isolate, target, "_kill", Kill);
+  SetMethod(isolate, target, "_killSelfWithoutAtExit", KillSelfWithoutAtExit);
   SetMethod(isolate, target, "_rawDebug", RawDebug);
 
   SetMethodNoSideEffect(isolate, target, "cwd", Cwd);
@@ -834,6 +850,7 @@ void RegisterExternalReferences(ExternalReferenceRegistry* registry) {
   registry->Register(GetActiveHandles);
   registry->Register(GetActiveResourcesInfo);
   registry->Register(Kill);
+  registry->Register(KillSelfWithoutAtExit);
 
   registry->Register(Cwd);
   registry->Register(binding::DLOpen);
