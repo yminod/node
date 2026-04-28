@@ -42,10 +42,27 @@ if (scenario === 'passive-throws') {
     fs.writeSync(1, 'active\n');
   });
 
-  process.on('uncaughtException', (err) => {
-    fs.writeSync(1, `${err.message}\n`);
+  process.on('warning', (warning) => {
+    fs.writeSync(1, `${warning.name}\n`);
+    fs.writeSync(1, `${warning.message}\n`);
+    fs.writeSync(1, `${warning.errors[0].message}\n`);
     process.exit(0);
   });
 
   process.kill(process.pid, 'SIGUSR1');
+}
+
+if (scenario === 'passive-throws-default-exit') {
+  process.observeSignal('SIGINT', () => {
+    fs.writeSync(1, 'passive\n');
+    throw new Error('passive boom');
+  });
+
+  process.on('warning', (warning) => {
+    fs.writeSync(1, `${warning.name}\n`);
+    fs.writeSync(1, `${warning.message}\n`);
+    fs.writeSync(1, `${warning.errors[0].message}\n`);
+  });
+
+  process.kill(process.pid, 'SIGINT');
 }

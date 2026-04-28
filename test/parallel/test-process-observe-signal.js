@@ -1,3 +1,4 @@
+// Flags: --no-warnings
 'use strict';
 
 const common = require('../common');
@@ -36,8 +37,8 @@ const fixture = fixtures.path('process', 'observe-signal.js');
   assert.strictEqual(process.listenerCount('SIGUSR2'), 0);
   assert.deepStrictEqual(process.listeners('SIGUSR2'), []);
   assert.deepStrictEqual(process.rawListeners('SIGUSR2'), []);
-  assert.strictEqual(process.emit('SIGUSR2', 'SIGUSR2'), false);
-  assert.deepStrictEqual(seen, []);
+  assert.strictEqual(process.emit('SIGUSR2'), true);
+  assert.deepStrictEqual(seen, ['passiveOne', 'passiveTwo']);
 
   process.once('SIGUSR2', common.mustCall((signal) => {
     assert.strictEqual(signal, 'SIGUSR2');
@@ -47,10 +48,25 @@ const fixture = fixtures.path('process', 'observe-signal.js');
   process.kill(process.pid, 'SIGUSR2');
 
   setImmediate(common.mustCall(() => {
-    assert.deepStrictEqual(seen, ['passiveOne', 'passiveTwo', 'active']);
+    assert.deepStrictEqual(seen, ['passiveOne', 'passiveTwo', 'passiveOne', 'passiveTwo', 'active']);
     process.unobserveSignal('SIGUSR2', passiveOne);
     process.unobserveSignal('SIGUSR2', passiveTwo);
   }));
+}
+
+{
+  let seen = 0;
+  const passive = common.mustCall((signal) => {
+    assert.strictEqual(signal, 'SIGPIPE');
+    seen++;
+  });
+
+  process.observeSignal('SIGPIPE', passive);
+
+  assert.strictEqual(process.emit('SIGPIPE'), true);
+  assert.strictEqual(seen, 1);
+
+  process.unobserveSignal('SIGPIPE', passive);
 }
 
 {
@@ -114,7 +130,76 @@ const fixture = fixtures.path('process', 'observe-signal.js');
 }
 
 {
-  const child = spawn(process.execPath, [fixture, 'passive-throws']);
+  const seen = [];
+  const firstError = new Error('passive one boom');
+  const secondError = 'passive two boom';
+  const onWarning = common.mustCall((warning) => {
+    assert.strictEqual(warning.name, 'SignalObserverWarning');
+    assert.strictEqual(warning.signal, 'SIGTERM');
+    assert.strictEqual(warning.errors.length, 2);
+    assert.strictEqual(warning.errors[0], firstError);
+    assert.strictEqual(warning.errors[1], secondError);
+    assert.match(warning.message, /process\.observeSignal\('SIGTERM'\)/);
+    assert.match(warning.detail, /\[1\] Error: passive one boom/);
+    assert.match(warning.detail, /\[2\] 'passive two boom'/);
+  });
+
+  const passiveOne = common.mustCall((signal) => {
+    assert.strictEqual(signal, 'SIGTERM');
+    seen.push('passiveOne');
+    throw firstError;
+  });
+  const passiveTwo = common.mustCall((signal) => {
+    assert.strictEqual(signal, 'SIGTERM');
+    seen.push('passiveTwo');
+    throw secondError;
+  });
+
+  process.observeSignal('SIGTERM', passiveOne);
+  process.observeSignal('SIGTERM', passiveTwo);
+
+  process.once('SIGTERM', common.mustCall((signal) => {
+    assert.strictEqual(signal, 'SIGTERM');
+    seen.push('active');
+  }));
+
+  process.on('warning', onWarning);
+
+  process.kill(process.pid, 'SIGTERM');
+
+  setImmediate(common.mustCall(() => {
+    assert.deepStrictEqual(seen, ['passiveOne', 'passiveTwo', 'active']);
+    process.unobserveSignal('SIGTERM', passiveOne);
+    process.unobserveSignal('SIGTERM', passiveTwo);
+    process.removeListener('warning', onWarning);
+  }));
+}
+
+{
+  const passive = common.mustCall(() => {
+    throw new Error('passive emit boom');
+  });
+
+  process.observeSignal('SIGWINCH', passive);
+
+  const onWarning = common.mustCall((warning) => {
+    assert.strictEqual(warning.name, 'SignalObserverWarning');
+    assert.strictEqual(warning.signal, 'SIGWINCH');
+    assert.strictEqual(warning.errors.length, 1);
+    assert.strictEqual(warning.errors[0].message, 'passive emit boom');
+  });
+
+  process.on('warning', onWarning);
+  assert.strictEqual(process.emit('SIGWINCH'), true);
+
+  setImmediate(common.mustCall(() => {
+    process.unobserveSignal('SIGWINCH', passive);
+    process.removeListener('warning', onWarning);
+  }));
+}
+
+{
+  const child = spawn(process.execPath, ['--no-warnings', fixture, 'passive-throws']);
   let stdout = '';
 
   child.stdout.setEncoding('utf8');
@@ -125,6 +210,34 @@ const fixture = fixtures.path('process', 'observe-signal.js');
   child.on('exit', common.mustCall((code, signal) => {
     assert.strictEqual(code, 0);
     assert.strictEqual(signal, null);
-    assert.strictEqual(stdout, 'passive\nactive\npassive boom\n');
+    assert.strictEqual(
+      stdout,
+      'passive\nactive\n' +
+      'SignalObserverWarning\n' +
+      'Exception thrown by process.observeSignal(\'SIGUSR1\') observer was suppressed\n' +
+      'passive boom\n',
+    );
+  }));
+}
+
+{
+  const child = spawn(process.execPath, ['--no-warnings', fixture, 'passive-throws-default-exit']);
+  let stdout = '';
+
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    stdout += chunk;
+  });
+
+  child.on('exit', common.mustCall((code, signal) => {
+    assert.strictEqual(code, null);
+    assert.strictEqual(signal, 'SIGINT');
+    assert.strictEqual(
+      stdout,
+      'passive\n' +
+      'SignalObserverWarning\n' +
+      'Exception thrown by process.observeSignal(\'SIGINT\') observer was suppressed\n' +
+      'passive boom\n',
+    );
   }));
 }
